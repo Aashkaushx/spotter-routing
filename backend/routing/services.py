@@ -168,49 +168,54 @@ def fetch_batch_hourly_weather(
     if not coords:
         return []
 
-    lats = ",".join(str(round(lat, 4)) for lat, _ in coords)
-    lons = ",".join(str(round(lon, 4)) for _, lon in coords)
-
-    try:
-        resp = requests.get(
-            OPEN_METEO_URL,
-            params={
-                "latitude": lats,
-                "longitude": lons,
-                "hourly": "wind_speed_10m,rain,snowfall",
-                "wind_speed_unit": "mph",
-                "precipitation_unit": "inch",
-                "forecast_days": 3,
-                "timezone": "UTC",
-            },
-            timeout=30,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-    except Exception:
-        return [{} for _ in coords]
-
-    items = payload if isinstance(payload, list) else [payload]
+    CHUNK_SIZE = 25
     results: List[Dict[str, Dict[str, float]]] = []
 
-    for item in items:
-        hourly = item.get("hourly", {}) if isinstance(item, dict) else {}
-        times = hourly.get("time", [])
-        winds = hourly.get("wind_speed_10m", [])
-        rains = hourly.get("rain", [])
-        snows = hourly.get("snowfall", [])
+    for start in range(0, len(coords), CHUNK_SIZE):
+        chunk = coords[start : start + CHUNK_SIZE]
+        lats = ",".join(str(round(lat, 4)) for lat, _ in chunk)
+        lons = ",".join(str(round(lon, 4)) for _, lon in chunk)
 
-        lookup: Dict[str, Dict[str, float]] = {}
-        for i, t_str in enumerate(times):
-            lookup[t_str] = {
-                "wind_mph": float(winds[i] or 0.0) if i < len(winds) else 0.0,
-                "rain_in_hr": float(rains[i] or 0.0) if i < len(rains) else 0.0,
-                "snow_in_hr": float(snows[i] or 0.0) if i < len(snows) else 0.0,
-            }
-        results.append(lookup)
+        try:
+            resp = requests.get(
+                OPEN_METEO_URL,
+                params={
+                    "latitude": lats,
+                    "longitude": lons,
+                    "hourly": "wind_speed_10m,rain,snowfall",
+                    "wind_speed_unit": "mph",
+                    "precipitation_unit": "inch",
+                    "forecast_days": 3,
+                    "timezone": "UTC",
+                },
+                headers=HEADERS,
+                timeout=30,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception as exc:
+            print(f"[Open-Meteo Error] chunk {start}: {exc}")
+            results.extend({} for _ in chunk)
+            continue
 
-    while len(results) < len(coords):
-        results.append({})
+        items = payload if isinstance(payload, list) else [payload]
+
+        for i in range(len(chunk)):
+            item = items[i] if i < len(items) and isinstance(items[i], dict) else {}
+            hourly = item.get("hourly", {})
+            times = hourly.get("time", [])
+            winds = hourly.get("wind_speed_10m", [])
+            rains = hourly.get("rain", [])
+            snows = hourly.get("snowfall", [])
+
+            lookup: Dict[str, Dict[str, float]] = {}
+            for idx, t_str in enumerate(times):
+                lookup[t_str] = {
+                    "wind_mph": float(winds[idx] or 0.0) if idx < len(winds) else 0.0,
+                    "rain_in_hr": float(rains[idx] or 0.0) if idx < len(rains) else 0.0,
+                    "snow_in_hr": float(snows[idx] or 0.0) if idx < len(snows) else 0.0,
+                }
+            results.append(lookup)
 
     return results[: len(coords)]
 
