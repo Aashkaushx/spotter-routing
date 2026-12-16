@@ -51,8 +51,8 @@ export default function App() {
 
     const map = L.map(mapContainerRef.current, { zoomControl: true }).setView([39.8283, -98.5795], 4);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-     attribution: "&copy; OpenStreetMap contributors",
-     maxZoom: 18,
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 18,
     }).addTo(map);
 
     overlaysLayerRef.current = L.layerGroup().addTo(map);
@@ -75,6 +75,32 @@ export default function App() {
     const frames = planData?.heatmap_48h || [];
     return frames[hourOffset] || frames[0] || null;
   }, [planData, hourOffset]);
+
+  const frameStats = useMemo(() => {
+    const pts = activeHeatFrame?.points || [];
+    if (!pts.length) {
+      return { maxWind: "0.0", maxRain: "0.00", maxSnow: "0.00", avgIntensity: "0.00" };
+    }
+
+    let maxWind = 0;
+    let maxRain = 0;
+    let maxSnow = 0;
+    let sumIntensity = 0;
+
+    for (const p of pts) {
+      maxWind = Math.max(maxWind, Number(p.wind_mph || 0));
+      maxRain = Math.max(maxRain, Number(p.rain_in_hr || 0));
+      maxSnow = Math.max(maxSnow, Number(p.snow_in_hr || 0));
+      sumIntensity += Number(p.intensity || 0);
+    }
+
+    return {
+      maxWind: maxWind.toFixed(1),
+      maxRain: maxRain.toFixed(2),
+      maxSnow: maxSnow.toFixed(2),
+      avgIntensity: (sumIntensity / pts.length).toFixed(2),
+    };
+  }, [activeHeatFrame]);
 
   const filteredCheckpoints = useMemo(() => {
     const cps = activeRoute?.checkpoints || [];
@@ -667,6 +693,39 @@ export default function App() {
               <span>+36h</span>
               <span>+48h</span>
             </div>
+
+            {planData && (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(4, 1fr)",
+                  gap: "8px",
+                  marginTop: "12px",
+                  background: "#f8fafc",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  border: "1px solid #e2e8f0",
+                  fontSize: "0.78rem",
+                }}
+              >
+                <div>
+                  <span style={{ color: "#64748b" }}>Max Wind (+{hourOffset}h): </span>
+                  <b>{frameStats.maxWind} mph</b>
+                </div>
+                <div>
+                  <span style={{ color: "#64748b" }}>Max Rain: </span>
+                  <b>{frameStats.maxRain} in/hr</b>
+                </div>
+                <div>
+                  <span style={{ color: "#64748b" }}>Max Snow: </span>
+                  <b>{frameStats.maxSnow} in/hr</b>
+                </div>
+                <div>
+                  <span style={{ color: "#64748b" }}>Avg Intensity: </span>
+                  <b>{frameStats.avgIntensity}</b>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Interactive Leaflet Map */}
