@@ -1,4 +1,5 @@
 import math
+import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Tuple
 import requests
@@ -168,33 +169,45 @@ def fetch_batch_hourly_weather(
     if not coords:
         return []
 
-    CHUNK_SIZE = 25
+    CHUNK_SIZE = 30
     results: List[Dict[str, Dict[str, float]]] = []
 
     for start in range(0, len(coords), CHUNK_SIZE):
+        if start > 0:
+            time.sleep(0.8)
+
         chunk = coords[start : start + CHUNK_SIZE]
         lats = ",".join(str(round(lat, 4)) for lat, _ in chunk)
         lons = ",".join(str(round(lon, 4)) for _, lon in chunk)
 
-        try:
-            resp = requests.get(
-                OPEN_METEO_URL,
-                params={
-                    "latitude": lats,
-                    "longitude": lons,
-                    "hourly": "wind_speed_10m,rain,snowfall",
-                    "wind_speed_unit": "mph",
-                    "precipitation_unit": "inch",
-                    "forecast_days": 3,
-                    "timezone": "UTC",
-                },
-                headers=HEADERS,
-                timeout=30,
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-        except Exception as exc:
-            print(f"[Open-Meteo Error] chunk {start}: {exc}")
+        payload = None
+        for attempt in range(2):
+            try:
+                resp = requests.get(
+                    OPEN_METEO_URL,
+                    params={
+                        "latitude": lats,
+                        "longitude": lons,
+                        "hourly": "wind_speed_10m,rain,snowfall",
+                        "wind_speed_unit": "mph",
+                        "precipitation_unit": "inch",
+                        "forecast_days": 3,
+                        "timezone": "UTC",
+                    },
+                    headers=HEADERS,
+                    timeout=30,
+                )
+                if resp.status_code == 429 and attempt == 0:
+                    time.sleep(2.5)
+                    continue
+                resp.raise_for_status()
+                payload = resp.json()
+                break
+            except Exception as exc:
+                if attempt == 1:
+                    print(f"[Open-Meteo Error] chunk {start}: {exc}")
+
+        if payload is None:
             results.extend({} for _ in chunk)
             continue
 
@@ -326,7 +339,7 @@ def analyze_truck_routes(
             if pt not in corridor_samples:
                 corridor_samples.append(pt)
 
-    # Batch-fetch weather for all checkpoints across all routes in one request
+    # Batch-fetch weather for all checkpoints across all routes in throttled chunks
     all_cp_coords = [
         (cp["lat"], cp["lon"])
         for _, cps in route_checkpoint_groups
@@ -379,7 +392,51 @@ def analyze_truck_routes(
         r["is_recommended"] = r["id"] == best_route["id"]
         r["summary"].pop("_ranking_key", None)
 
-    heatmap_48h = build_heatmap_48h(corridor_samples[:12], departure_dt)
+    sample_pts = corridor_samples[:12]
+    sample_weather_maps: List[Dict[str, Dict[str, float]]] = []
+    for slat, slon in sample_pts:
+        best_idx = 0
+        best_dist = float("inf")
+        for c_idx, (clat, clon) in enumerate(all_cp_coords):
+            d = haversine_miles(slat, slon, clat, clon)
+            if d < best_dist:
+                best_dist = d
+                best_idx = c_idx
+        sample_weather_maps.append(all_weather_lookups[best_idx] if all_weather_lookups else {})
+
+    heatmap_48h: List[Dict[str, Any]] = []
+    base_dt = departure_dt.astimezone(timezone.utc)
+    for hour_offset in range(0, 49):
+        target_time = base_dt + timedelta(hours=hour_offset)
+        points = []
+        for idx, (lat, lon) in enumerate(sample_pts):
+            w = _nearest_hour_weather(sample_weather_maps[idx], target_time)
+            intensity = min(
+                1.0,
+                round(
+                    (w["wind_mph"] / 60.0) * 0.45
+                    + (w["rain_in_hr"] / 1.1) * 0.35
+                    + (w["snow_in_hr"] / 3.2) * 0.20,
+                    3,
+                ),
+            )
+            points.append(
+                {
+                    "lat": lat,
+                    "lon": lon,
+                    "wind_mph": round(w["wind_mph"], 1),
+                    "rain_in_hr": round(w["rain_in_hr"], 2),
+                    "snow_in_hr": round(w["snow_in_hr"], 2),
+                    "intensity": intensity,
+                }
+            )
+        heatmap_48h.append(
+            {
+                "hour_offset": hour_offset,
+                "timestamp": target_time.isoformat(),
+                "points": points,
+            }
+        )
 
     return {
         "origin": {"query": origin, "label": o_label, "lat": o_lat, "lon": o_lon},
