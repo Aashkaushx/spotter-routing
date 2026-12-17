@@ -176,7 +176,7 @@ def _fetch_met_no_hour_lookup(lat: float, lon: float) -> Dict[str, Dict[str, flo
             MET_NO_URL,
             params={"lat": round(lat, 4), "lon": round(lon, 4)},
             headers=MET_NO_HEADERS,
-            timeout=8,
+            timeout=4,
         )
         resp.raise_for_status()
         timeseries = resp.json().get("properties", {}).get("timeseries", [])
@@ -286,21 +286,26 @@ def fetch_batch_hourly_weather(
             cache_key = (round(coords[orig_idx][0], 3), round(coords[orig_idx][1], 3))
             _WEATHER_CACHE[cache_key] = (time.time(), lookup)
 
-    # Fallback to MET Norway across more grid points along the route without slowing down
+    # Fallback to MET Norway with a strict time budget so Gunicorn never hits WORKER TIMEOUT
     unique_fallback_keys: Dict[Tuple[float, float], Dict[str, Dict[str, float]]] = {}
     fallback_count = 0
+    fallback_start_ts = time.time()
+    MAX_FALLBACK_SECONDS = 14.0
+    MAX_FALLBACK_CALLS = 16
+
     for idx in missing_indices:
         if results[idx]:
             continue
+        if (time.time() - fallback_start_ts) >= MAX_FALLBACK_SECONDS:
+            break
         grid_key = (round(coords[idx][0], 1), round(coords[idx][1], 1))
         if grid_key not in unique_fallback_keys:
-            if fallback_count >= 80:
+            if fallback_count >= MAX_FALLBACK_CALLS:
                 continue
             unique_fallback_keys[grid_key] = _fetch_met_no_hour_lookup(
                 coords[idx][0], coords[idx][1]
             )
             fallback_count += 1
-
         if unique_fallback_keys[grid_key]:
             results[idx] = unique_fallback_keys[grid_key]
             cache_key = (round(coords[idx][0], 3), round(coords[idx][1], 3))
