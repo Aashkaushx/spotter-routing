@@ -464,7 +464,7 @@ export default function App() {
               </div>
 
               <div style={{ fontSize: "0.75rem", color: "#64748b", background: "#f8fafc", padding: "8px 10px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
-                Load Rules: &gt;30,000 lb + 45–54 mph wind = <b>No Travel</b> • &gt;40,000 lb + 35–44 mph wind = <b>Severe</b>
+                Load Rules: &ge;55 mph = <b>No Travel</b> • &gt;30,000 lb + 45–54 mph = <b>No Travel</b> • &gt;40,000 lb + 35–44 mph = <b>Severe</b>
               </div>
 
               <button
