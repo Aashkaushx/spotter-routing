@@ -188,17 +188,21 @@ def fetch_batch_hourly_weather(
     if not missing_indices:
         return results
 
-    CHUNK_SIZE = 15
+    CHUNK_SIZE = 20
+    hit_429 = False
+
     for start in range(0, len(missing_indices), CHUNK_SIZE):
+        if hit_429:
+            break
         if start > 0:
-            time.sleep(2.5)
+            time.sleep(0.35)
 
         batch_idxs = missing_indices[start : start + CHUNK_SIZE]
         lats = ",".join(str(round(coords[i][0], 4)) for i in batch_idxs)
         lons = ",".join(str(round(coords[i][1], 4)) for i in batch_idxs)
 
         payload = None
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 resp = requests.get(
                     OPEN_METEO_URL,
@@ -212,16 +216,19 @@ def fetch_batch_hourly_weather(
                         "timezone": "UTC",
                     },
                     headers=HEADERS,
-                    timeout=30,
+                    timeout=12,
                 )
-                if resp.status_code == 429 and attempt < 2:
-                    time.sleep(5.0 * (attempt + 1))
-                    continue
+                if resp.status_code == 429:
+                    hit_429 = True
+                    if attempt == 0:
+                        time.sleep(1.0)
+                        continue
                 resp.raise_for_status()
                 payload = resp.json()
+                hit_429 = False
                 break
             except Exception as exc:
-                if attempt == 2:
+                if attempt == 1:
                     print(f"[Open-Meteo Error] chunk {start}: {exc}")
 
         if payload is None:
