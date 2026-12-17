@@ -169,16 +169,31 @@ def fetch_batch_hourly_weather(
     if not coords:
         return []
 
-    CHUNK_SIZE = 30
-    results: List[Dict[str, Dict[str, float]]] = []
+    # Group nearby coordinates (~0.25 deg) so Open-Meteo receives a small, clean coordinate list
+    # while every 25-mile checkpoint still gets its own hourly ETA lookup
+    bucket_to_idx: Dict[Tuple[float, float], int] = {}
+    unique_coords: List[Tuple[float, float]] = []
+    coord_to_unique_idx: List[int] = []
 
-    for start in range(0, len(coords), CHUNK_SIZE):
+    for lat, lon in coords:
+        bucket = (round(lat * 4) / 4.0, round(lon * 4) / 4.0)
+        if bucket not in bucket_to_idx:
+            bucket_to_idx[bucket] = len(unique_coords)
+            unique_coords.append((round(lat, 4), round(lon, 4)))
+        coord_to_unique_idx.append(bucket_to_idx[bucket])
+
+    unique_lookups: List[Dict[str, Dict[str, float]]] = [
+        {} for _ in unique_coords
+    ]
+
+    CHUNK_SIZE = 25
+    for start in range(0, len(unique_coords), CHUNK_SIZE):
         if start > 0:
-            time.sleep(0.8)
+            time.sleep(1.2)
 
-        chunk = coords[start : start + CHUNK_SIZE]
-        lats = ",".join(str(round(lat, 4)) for lat, _ in chunk)
-        lons = ",".join(str(round(lon, 4)) for _, lon in chunk)
+        chunk = unique_coords[start : start + CHUNK_SIZE]
+        lats = ",".join(str(lat) for lat, _ in chunk)
+        lons = ",".join(str(lon) for _, lon in chunk)
 
         payload = None
         for attempt in range(2):
@@ -198,7 +213,7 @@ def fetch_batch_hourly_weather(
                     timeout=30,
                 )
                 if resp.status_code == 429 and attempt == 0:
-                    time.sleep(2.5)
+                    time.sleep(3.0)
                     continue
                 resp.raise_for_status()
                 payload = resp.json()
@@ -208,11 +223,9 @@ def fetch_batch_hourly_weather(
                     print(f"[Open-Meteo Error] chunk {start}: {exc}")
 
         if payload is None:
-            results.extend({} for _ in chunk)
             continue
 
         items = payload if isinstance(payload, list) else [payload]
-
         for i in range(len(chunk)):
             item = items[i] if i < len(items) and isinstance(items[i], dict) else {}
             hourly = item.get("hourly", {})
@@ -228,9 +241,9 @@ def fetch_batch_hourly_weather(
                     "rain_in_hr": float(rains[idx] or 0.0) if idx < len(rains) else 0.0,
                     "snow_in_hr": float(snows[idx] or 0.0) if idx < len(snows) else 0.0,
                 }
-            results.append(lookup)
+            unique_lookups[start + i] = lookup
 
-    return results[: len(coords)]
+    return [unique_lookups[u_idx] for u_idx in coord_to_unique_idx]
 
 
 def _nearest_hour_weather(lookup: Dict[str, Dict[str, float]], target_dt: datetime) -> Dict[str, float]:
