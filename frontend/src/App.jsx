@@ -286,12 +286,19 @@ export default function App() {
           >
             🚛
           </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: "1.25rem", letterSpacing: "-0.01em" }}>
-              Spotter Weather-Aware Truck Routing
-            </h1>
-            <div style={{ fontSize: "0.8rem", color: "#94a3b8", marginTop: "2px" }}>
-              Multi-Route Weather Intelligence • Checkpoint ETAs • Load Stability Risk Engine • 0–48h Heatmap
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
+            <img
+              src="/logo.svg"
+              alt="Journey Map logo"
+              style={{ width: "36px", height: "36px", borderRadius: "10px" }}
+            />
+            <div>
+              <h1 style={{ margin: 0, fontSize: "1.35rem", fontWeight: 700, color: "#0f172a", lineHeight: 1.1 }}>
+                Journey Map
+              </h1>
+              <p style={{ margin: 0, fontSize: "0.75rem", color: "#64748b" }}>
+                Multi-Route Weather Intelligence • Checkpoint ETAs • Load Stability Risk Engine • 0–48h Heatmap
+              </p>
             </div>
           </div>
         </div>
