@@ -290,8 +290,8 @@ def fetch_batch_hourly_weather(
     unique_fallback_keys: Dict[Tuple[float, float], Dict[str, Dict[str, float]]] = {}
     fallback_count = 0
     fallback_start_ts = time.time()
-    MAX_FALLBACK_SECONDS = 25.0
-    MAX_FALLBACK_CALLS = 60
+    MAX_FALLBACK_SECONDS = 30.0
+    MAX_FALLBACK_CALLS = 100
 
     for idx in missing_indices:
         if results[idx]:
