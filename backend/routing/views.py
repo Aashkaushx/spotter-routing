@@ -34,8 +34,8 @@ class PlanRouteView(APIView):
             return Response(result, status=status.HTTP_200_OK)
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as exc:
+        except Exception:
             return Response(
-                {"error": f"Failed to plan route: {str(exc)}"},
+                {"error": "Unable to plan route right now. Please check the locations and try again."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )

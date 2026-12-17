@@ -33,19 +33,22 @@ def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float
 
 
 def geocode_place(place_name: str) -> Tuple[float, float, str]:
+    cleaned = (place_name or "").strip()
+    if not cleaned:
+        raise ValueError("Please enter a valid location name.")
+
     resp = requests.get(
         NOMINATIM_URL,
-        params={"q": place_name, "format": "json", "limit": 1},
+        params={"q": cleaned, "format": "json", "limit": 1},
         headers=HEADERS,
         timeout=12,
     )
     resp.raise_for_status()
     data = resp.json()
     if not data:
-        raise ValueError(f"Location not found: {place_name}")
+        raise ValueError(f"Location not found: {cleaned}")
     item = data[0]
-    return float(item["lat"]), float(item["lon"]), item.get("display_name", place_name)
-
+    return float(item["lat"]), float(item["lon"]), item.get("display_name", cleaned)
 
 def _fetch_osrm_route(coords_str: str, alternatives: bool = True) -> List[Dict[str, Any]]:
     params = {
@@ -53,9 +56,15 @@ def _fetch_osrm_route(coords_str: str, alternatives: bool = True) -> List[Dict[s
         "geometries": "geojson",
         "alternatives": "true" if alternatives else "false",
     }
-    resp = requests.get(f"{OSRM_ROUTE_URL}/{coords_str}", params=params, timeout=15)
-    resp.raise_for_status()
-    payload = resp.json()
+    try:
+        resp = requests.get(f"{OSRM_ROUTE_URL}/{coords_str}", params=params, timeout=15)
+        if resp.status_code == 400:
+            return []
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.HTTPError:
+        return []
+
     if payload.get("code") != "Ok" or not payload.get("routes"):
         return []
     return payload["routes"]
@@ -109,7 +118,9 @@ def get_three_routes(
         )
 
     if not routes:
-        raise RuntimeError("Could not generate routes from OSRM.")
+        raise ValueError(
+            "Could not find a valid driving route between the selected locations. Please check the city names."
+        )
     return routes
 
 
