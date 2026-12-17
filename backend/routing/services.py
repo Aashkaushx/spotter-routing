@@ -291,7 +291,7 @@ def fetch_batch_hourly_weather(
     fallback_count = 0
     fallback_start_ts = time.time()
     MAX_FALLBACK_SECONDS = 14.0
-    MAX_FALLBACK_CALLS = 16
+    MAX_FALLBACK_CALLS = 100
 
     for idx in missing_indices:
         if results[idx]:
