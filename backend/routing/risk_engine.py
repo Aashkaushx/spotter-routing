@@ -11,13 +11,13 @@ RISK_ORDER = {
 
 
 def classify_wind(wind_mph: float) -> str:
-    if wind_mph >= 55:
+    if wind_mph >= 40:
         return "No Travel"
-    if wind_mph >= 45:
-        return "Severe"
     if wind_mph >= 35:
-        return "High"
+        return "Severe"
     if wind_mph >= 25:
+        return "High"
+    if wind_mph >= 15:
         return "Moderate"
     return "Low"
 

@@ -286,30 +286,50 @@ def fetch_batch_hourly_weather(
             cache_key = (round(coords[orig_idx][0], 3), round(coords[orig_idx][1], 3))
             _WEATHER_CACHE[cache_key] = (time.time(), lookup)
 
-    # Fallback to MET Norway with a strict time budget so Gunicorn never hits WORKER TIMEOUT
+    # Fallback to MET Norway; any remaining checkpoints reuse the nearest fetched grid
     unique_fallback_keys: Dict[Tuple[float, float], Dict[str, Dict[str, float]]] = {}
     fallback_count = 0
     fallback_start_ts = time.time()
     MAX_FALLBACK_SECONDS = 30.0
     MAX_FALLBACK_CALLS = 100
+    unfilled_indices: List[int] = []
 
     for idx in missing_indices:
         if results[idx]:
             continue
-        if (time.time() - fallback_start_ts) >= MAX_FALLBACK_SECONDS:
-            break
         grid_key = (round(coords[idx][0], 1), round(coords[idx][1], 1))
         if grid_key not in unique_fallback_keys:
-            if fallback_count >= MAX_FALLBACK_CALLS:
+            if (
+                (time.time() - fallback_start_ts) >= MAX_FALLBACK_SECONDS
+                or fallback_count >= MAX_FALLBACK_CALLS
+            ):
+                unfilled_indices.append(idx)
                 continue
             unique_fallback_keys[grid_key] = _fetch_met_no_hour_lookup(
                 coords[idx][0], coords[idx][1]
             )
             fallback_count += 1
+
         if unique_fallback_keys[grid_key]:
             results[idx] = unique_fallback_keys[grid_key]
             cache_key = (round(coords[idx][0], 3), round(coords[idx][1], 3))
             _WEATHER_CACHE[cache_key] = (time.time(), unique_fallback_keys[grid_key])
+        else:
+            unfilled_indices.append(idx)
+
+    fetched_grids = [
+        (gk, glookup) for gk, glookup in unique_fallback_keys.items() if glookup
+    ]
+    if unfilled_indices and fetched_grids:
+        for idx in unfilled_indices:
+            clat, clon = coords[idx]
+            _, best_lookup = min(
+                fetched_grids,
+                key=lambda item: haversine_miles(clat, clon, item[0][0], item[0][1]),
+            )
+            results[idx] = best_lookup
+            cache_key = (round(clat, 3), round(clon, 3))
+            _WEATHER_CACHE[cache_key] = (time.time(), best_lookup)
 
     return results
 
