@@ -271,22 +271,8 @@ export default function App() {
           gap: "12px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <div
-            style={{
-              width: "40px",
-              height: "40px",
-              borderRadius: "10px",
-              background: "#2563eb",
-              display: "grid",
-              placeItems: "center",
-              fontSize: "1.25rem",
-              fontWeight: 700,
-            }}
-          >
-
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
+        {/* <div style={{ display: "flex", alignItems: "center", gap: "12px" }}> */}
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "6px" }}>
             <img
               src="/logo.svg"
               alt="Journey Map logo"
@@ -301,7 +287,7 @@ export default function App() {
               </p>
             </div>
           </div>
-        </div>
+        {/* </div> */}
 
         <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
           {recommendedRoute && (
