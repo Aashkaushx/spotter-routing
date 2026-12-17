@@ -294,13 +294,13 @@ def fetch_batch_hourly_weather(
             continue
         grid_key = (round(coords[idx][0], 1), round(coords[idx][1], 1))
         if grid_key not in unique_fallback_keys:
-            if fallback_count >= 35:
+            if fallback_count >= 80:
                 continue
             unique_fallback_keys[grid_key] = _fetch_met_no_hour_lookup(
                 coords[idx][0], coords[idx][1]
             )
             fallback_count += 1
-            
+
         if unique_fallback_keys[grid_key]:
             results[idx] = unique_fallback_keys[grid_key]
             cache_key = (round(coords[idx][0], 3), round(coords[idx][1], 3))
