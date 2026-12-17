@@ -23,25 +23,25 @@ def classify_wind(wind_mph: float) -> str:
 
 
 def classify_rain(rain_in_hr: float) -> str:
-    if rain_in_hr > 1.00:
+    if rain_in_hr > 0.50:
         return "No Travel"
-    if rain_in_hr >= 0.50:
-        return "Severe"
     if rain_in_hr >= 0.25:
-        return "High"
+        return "Severe"
     if rain_in_hr >= 0.10:
+        return "High"
+    if rain_in_hr >= 0.03:
         return "Moderate"
     return "Low"
 
 
 def classify_snow(snow_in_hr: float) -> str:
-    if snow_in_hr > 3.0:
+    if snow_in_hr > 1.0:
         return "No Travel"
-    if snow_in_hr >= 2.0:
+    if snow_in_hr >= 0.75:
         return "Severe"
-    if snow_in_hr >= 1.0:
+    if snow_in_hr >= 0.25:
         return "High"
-    if snow_in_hr >= 0.5:
+    if snow_in_hr >= 0.05:
         return "Moderate"
     return "Low"
 
@@ -61,11 +61,11 @@ def evaluate_checkpoint_risk(
     final_level = max(levels, key=lambda lvl: RISK_ORDER[lvl])
 
     # Load rules overrides
-    if wind_mph >= 55:
+    if wind_mph >= 40:
         final_level = "No Travel"
-    elif 45 <= wind_mph < 55 and load_weight_lb > 30000:
+    elif 35 <= wind_mph < 40 and load_weight_lb > 30000:
         final_level = "No Travel"
-    elif 35 <= wind_mph < 45 and load_weight_lb > 40000:
+    elif 25 <= wind_mph < 35 and load_weight_lb > 40000:
         if RISK_ORDER[final_level] < RISK_ORDER["Severe"]:
             final_level = "Severe"
 
