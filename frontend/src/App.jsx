@@ -280,7 +280,7 @@ export default function App() {
             />
             <div>
               <h1 style={{ margin: 0, fontSize: "1.35rem", fontWeight: 700, color: "#ffffff", lineHeight: 1.1 }}>
-                Journey Map
+                Weather-Aware Truck Routing
               </h1>
               <p style={{ margin: 0, fontSize: "0.75rem", color: "#64748b" }}>
                 Multi-Route Weather Intelligence • Checkpoint ETAs • Load Stability Risk Engine • 0–48h Heatmap
