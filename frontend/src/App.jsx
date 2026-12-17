@@ -284,7 +284,7 @@ export default function App() {
               fontWeight: 700,
             }}
           >
-            🚛
+
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
             <img
@@ -293,7 +293,7 @@ export default function App() {
               style={{ width: "36px", height: "36px", borderRadius: "10px" }}
             />
             <div>
-              <h1 style={{ margin: 0, fontSize: "1.35rem", fontWeight: 700, color: "#0f172a", lineHeight: 1.1 }}>
+              <h1 style={{ margin: 0, fontSize: "1.35rem", fontWeight: 700, color: "#ffffff", lineHeight: 1.1 }}>
                 Journey Map
               </h1>
               <p style={{ margin: 0, fontSize: "0.75rem", color: "#64748b" }}>
