@@ -163,40 +163,42 @@ def sample_checkpoints(
     return checkpoints
 
 
+_WEATHER_CACHE: Dict[Tuple[float, float], Tuple[float, Dict[str, Dict[str, float]]]] = {}
+_CACHE_TTL_SECONDS = 900.0
+
+
 def fetch_batch_hourly_weather(
     coords: List[Tuple[float, float]],
 ) -> List[Dict[str, Dict[str, float]]]:
     if not coords:
         return []
 
-    # Group nearby coordinates (~0.25 deg) so Open-Meteo receives a small, clean coordinate list
-    # while every 25-mile checkpoint still gets its own hourly ETA lookup
-    bucket_to_idx: Dict[Tuple[float, float], int] = {}
-    unique_coords: List[Tuple[float, float]] = []
-    coord_to_unique_idx: List[int] = []
+    now_ts = time.time()
+    results: List[Dict[str, Dict[str, float]]] = [{} for _ in coords]
+    missing_indices: List[int] = []
 
-    for lat, lon in coords:
-        bucket = (round(lat * 4) / 4.0, round(lon * 4) / 4.0)
-        if bucket not in bucket_to_idx:
-            bucket_to_idx[bucket] = len(unique_coords)
-            unique_coords.append((round(lat, 4), round(lon, 4)))
-        coord_to_unique_idx.append(bucket_to_idx[bucket])
+    for idx, (lat, lon) in enumerate(coords):
+        key = (round(lat, 3), round(lon, 3))
+        cached = _WEATHER_CACHE.get(key)
+        if cached and (now_ts - cached[0]) < _CACHE_TTL_SECONDS:
+            results[idx] = cached[1]
+        else:
+            missing_indices.append(idx)
 
-    unique_lookups: List[Dict[str, Dict[str, float]]] = [
-        {} for _ in unique_coords
-    ]
+    if not missing_indices:
+        return results
 
-    CHUNK_SIZE = 25
-    for start in range(0, len(unique_coords), CHUNK_SIZE):
+    CHUNK_SIZE = 15
+    for start in range(0, len(missing_indices), CHUNK_SIZE):
         if start > 0:
-            time.sleep(1.2)
+            time.sleep(2.5)
 
-        chunk = unique_coords[start : start + CHUNK_SIZE]
-        lats = ",".join(str(lat) for lat, _ in chunk)
-        lons = ",".join(str(lon) for _, lon in chunk)
+        batch_idxs = missing_indices[start : start + CHUNK_SIZE]
+        lats = ",".join(str(round(coords[i][0], 4)) for i in batch_idxs)
+        lons = ",".join(str(round(coords[i][1], 4)) for i in batch_idxs)
 
         payload = None
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 resp = requests.get(
                     OPEN_METEO_URL,
@@ -212,22 +214,22 @@ def fetch_batch_hourly_weather(
                     headers=HEADERS,
                     timeout=30,
                 )
-                if resp.status_code == 429 and attempt == 0:
-                    time.sleep(3.0)
+                if resp.status_code == 429 and attempt < 2:
+                    time.sleep(5.0 * (attempt + 1))
                     continue
                 resp.raise_for_status()
                 payload = resp.json()
                 break
             except Exception as exc:
-                if attempt == 1:
+                if attempt == 2:
                     print(f"[Open-Meteo Error] chunk {start}: {exc}")
 
         if payload is None:
             continue
 
         items = payload if isinstance(payload, list) else [payload]
-        for i in range(len(chunk)):
-            item = items[i] if i < len(items) and isinstance(items[i], dict) else {}
+        for pos, orig_idx in enumerate(batch_idxs):
+            item = items[pos] if pos < len(items) and isinstance(items[pos], dict) else {}
             hourly = item.get("hourly", {})
             times = hourly.get("time", [])
             winds = hourly.get("wind_speed_10m", [])
@@ -235,16 +237,17 @@ def fetch_batch_hourly_weather(
             snows = hourly.get("snowfall", [])
 
             lookup: Dict[str, Dict[str, float]] = {}
-            for idx, t_str in enumerate(times):
+            for h_idx, t_str in enumerate(times):
                 lookup[t_str] = {
-                    "wind_mph": float(winds[idx] or 0.0) if idx < len(winds) else 0.0,
-                    "rain_in_hr": float(rains[idx] or 0.0) if idx < len(rains) else 0.0,
-                    "snow_in_hr": float(snows[idx] or 0.0) if idx < len(snows) else 0.0,
+                    "wind_mph": float(winds[h_idx] or 0.0) if h_idx < len(winds) else 0.0,
+                    "rain_in_hr": float(rains[h_idx] or 0.0) if h_idx < len(rains) else 0.0,
+                    "snow_in_hr": float(snows[h_idx] or 0.0) if h_idx < len(snows) else 0.0,
                 }
-            unique_lookups[start + i] = lookup
+            results[orig_idx] = lookup
+            cache_key = (round(coords[orig_idx][0], 3), round(coords[orig_idx][1], 3))
+            _WEATHER_CACHE[cache_key] = (time.time(), lookup)
 
-    return [unique_lookups[u_idx] for u_idx in coord_to_unique_idx]
-
+    return results
 
 def _nearest_hour_weather(lookup: Dict[str, Dict[str, float]], target_dt: datetime) -> Dict[str, float]:
     if not lookup:
