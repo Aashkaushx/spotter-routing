@@ -61,11 +61,11 @@ def evaluate_checkpoint_risk(
     final_level = max(levels, key=lambda lvl: RISK_ORDER[lvl])
 
     # Load rules overrides
-    if wind_mph >= 40:
+    if wind_mph >= 55:
         final_level = "No Travel"
-    elif 35 <= wind_mph < 40 and load_weight_lb > 30000:
+    elif 45 <= wind_mph < 54 and load_weight_lb > 30000:
         final_level = "No Travel"
-    elif 25 <= wind_mph < 35 and load_weight_lb > 40000:
+    elif 35 <= wind_mph < 44 and load_weight_lb > 40000:
         if RISK_ORDER[final_level] < RISK_ORDER["Severe"]:
             final_level = "Severe"
 
