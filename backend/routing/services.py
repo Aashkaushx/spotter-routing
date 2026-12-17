@@ -1,16 +1,23 @@
 import math
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any, Tuple
+from typing import Any, Dict, List, Tuple
 import requests
 
-from .risk_engine import evaluate_checkpoint_risk, score_route, recommend_best_route
+from .risk_engine import evaluate_checkpoint_risk, recommend_best_route, score_route
 
 METERS_TO_MILES = 0.000621371
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+MET_NO_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 HEADERS = {"User-Agent": "SpotterWeatherAwareTruckRouting/1.0 (free-tier-assessment)"}
+MET_NO_HEADERS = {
+    "User-Agent": "SpotterWeatherAwareTruckRouting/1.0 github.com/Aashkaushx/spotter-routing"
+}
+
+_WEATHER_CACHE: Dict[Tuple[float, float], Tuple[float, Dict[str, Dict[str, float]]]] = {}
+_CACHE_TTL_SECONDS = 900.0
 
 
 def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -30,7 +37,7 @@ def geocode_place(place_name: str) -> Tuple[float, float, str]:
         NOMINATIM_URL,
         params={"q": place_name, "format": "json", "limit": 1},
         headers=HEADERS,
-        timeout=15,
+        timeout=12,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -46,7 +53,7 @@ def _fetch_osrm_route(coords_str: str, alternatives: bool = True) -> List[Dict[s
         "geometries": "geojson",
         "alternatives": "true" if alternatives else "false",
     }
-    resp = requests.get(f"{OSRM_ROUTE_URL}/{coords_str}", params=params, timeout=20)
+    resp = requests.get(f"{OSRM_ROUTE_URL}/{coords_str}", params=params, timeout=15)
     resp.raise_for_status()
     payload = resp.json()
     if payload.get("code") != "Ok" or not payload.get("routes"):
@@ -163,8 +170,35 @@ def sample_checkpoints(
     return checkpoints
 
 
-_WEATHER_CACHE: Dict[Tuple[float, float], Tuple[float, Dict[str, Dict[str, float]]]] = {}
-_CACHE_TTL_SECONDS = 900.0
+def _fetch_met_no_hour_lookup(lat: float, lon: float) -> Dict[str, Dict[str, float]]:
+    try:
+        resp = requests.get(
+            MET_NO_URL,
+            params={"lat": round(lat, 4), "lon": round(lon, 4)},
+            headers=MET_NO_HEADERS,
+            timeout=8,
+        )
+        resp.raise_for_status()
+        timeseries = resp.json().get("properties", {}).get("timeseries", [])
+        lookup: Dict[str, Dict[str, float]] = {}
+        for entry in timeseries:
+            t_str = entry.get("time", "")
+            if len(t_str) >= 16:
+                hour_key = t_str[:13] + ":00"
+                instant = entry.get("data", {}).get("instant", {}).get("details", {})
+                next_1h = entry.get("data", {}).get("next_1_hours", {}).get("details", {})
+                wind_mph = float(instant.get("wind_speed") or 0.0) * 2.23694
+                precip_in = float(next_1h.get("precipitation_amount") or 0.0) * 0.0393701
+                temp_c = float(instant.get("air_temperature") or 5.0)
+                is_snow = temp_c <= 1.0
+                lookup[hour_key] = {
+                    "wind_mph": wind_mph,
+                    "rain_in_hr": 0.0 if is_snow else precip_in,
+                    "snow_in_hr": precip_in if is_snow else 0.0,
+                }
+        return lookup
+    except Exception:
+        return {}
 
 
 def fetch_batch_hourly_weather(
@@ -195,7 +229,7 @@ def fetch_batch_hourly_weather(
         if hit_429:
             break
         if start > 0:
-            time.sleep(0.35)
+            time.sleep(0.25)
 
         batch_idxs = missing_indices[start : start + CHUNK_SIZE]
         lats = ",".join(str(round(coords[i][0], 4)) for i in batch_idxs)
@@ -216,12 +250,12 @@ def fetch_batch_hourly_weather(
                         "timezone": "UTC",
                     },
                     headers=HEADERS,
-                    timeout=12,
+                    timeout=9,
                 )
                 if resp.status_code == 429:
                     hit_429 = True
                     if attempt == 0:
-                        time.sleep(1.0)
+                        time.sleep(0.5)
                         continue
                 resp.raise_for_status()
                 payload = resp.json()
@@ -254,7 +288,28 @@ def fetch_batch_hourly_weather(
             cache_key = (round(coords[orig_idx][0], 3), round(coords[orig_idx][1], 3))
             _WEATHER_CACHE[cache_key] = (time.time(), lookup)
 
+    # Fallback to MET Norway for remaining coordinates when Open-Meteo rate-limits or fails
+    unique_fallback_keys: Dict[Tuple[float, float], Dict[str, Dict[str, float]]] = {}
+    fallback_count = 0
+    for idx in missing_indices:
+        if results[idx]:
+            continue
+        grid_key = (round(coords[idx][0], 2), round(coords[idx][1], 2))
+        if grid_key not in unique_fallback_keys:
+            if fallback_count >= 12:
+                continue
+            unique_fallback_keys[grid_key] = _fetch_met_no_hour_lookup(
+                coords[idx][0], coords[idx][1]
+            )
+            fallback_count += 1
+            time.sleep(0.1)
+        if unique_fallback_keys[grid_key]:
+            results[idx] = unique_fallback_keys[grid_key]
+            cache_key = (round(coords[idx][0], 3), round(coords[idx][1], 3))
+            _WEATHER_CACHE[cache_key] = (time.time(), unique_fallback_keys[grid_key])
+
     return results
+
 
 def _nearest_hour_weather(lookup: Dict[str, Dict[str, float]], target_dt: datetime) -> Dict[str, float]:
     if not lookup:
@@ -272,7 +327,9 @@ def _nearest_hour_weather(lookup: Dict[str, Dict[str, float]], target_dt: dateti
     # Fallback: closest timestamp
     best_key = min(
         lookup.keys(),
-        key=lambda k: abs((datetime.fromisoformat(k).replace(tzinfo=timezone.utc) - target_dt).total_seconds()),
+        key=lambda k: abs(
+            (datetime.fromisoformat(k).replace(tzinfo=timezone.utc) - target_dt).total_seconds()
+        ),
     )
     return lookup[best_key]
 
@@ -280,6 +337,7 @@ def _nearest_hour_weather(lookup: Dict[str, Dict[str, float]], target_dt: dateti
 def build_heatmap_48h(
     sampled_points: List[Tuple[float, float]],
     departure_dt: datetime,
+    precomputed_lookups: List[Dict[str, Dict[str, float]]] | None = None,
 ) -> List[Dict[str, Any]]:
     if departure_dt.tzinfo is None:
         base_dt = departure_dt.replace(tzinfo=timezone.utc)
@@ -289,7 +347,11 @@ def build_heatmap_48h(
     if not sampled_points:
         return []
 
-    weather_maps = fetch_batch_hourly_weather(sampled_points)
+    weather_maps = (
+        precomputed_lookups
+        if precomputed_lookups is not None and len(precomputed_lookups) == len(sampled_points)
+        else fetch_batch_hourly_weather(sampled_points)
+    )
     frames = []
 
     for hour_offset in range(0, 49):
@@ -362,7 +424,7 @@ def analyze_truck_routes(
             if pt not in corridor_samples:
                 corridor_samples.append(pt)
 
-    # Batch-fetch weather for all checkpoints across all routes in throttled chunks
+    # Batch-fetch weather for all checkpoints across all routes
     all_cp_coords = [
         (cp["lat"], cp["lon"])
         for _, cps in route_checkpoint_groups
@@ -425,41 +487,15 @@ def analyze_truck_routes(
             if d < best_dist:
                 best_dist = d
                 best_idx = c_idx
-        sample_weather_maps.append(all_weather_lookups[best_idx] if all_weather_lookups else {})
-
-    heatmap_48h: List[Dict[str, Any]] = []
-    base_dt = departure_dt.astimezone(timezone.utc)
-    for hour_offset in range(0, 49):
-        target_time = base_dt + timedelta(hours=hour_offset)
-        points = []
-        for idx, (lat, lon) in enumerate(sample_pts):
-            w = _nearest_hour_weather(sample_weather_maps[idx], target_time)
-            intensity = min(
-                1.0,
-                round(
-                    (w["wind_mph"] / 60.0) * 0.45
-                    + (w["rain_in_hr"] / 1.1) * 0.35
-                    + (w["snow_in_hr"] / 3.2) * 0.20,
-                    3,
-                ),
-            )
-            points.append(
-                {
-                    "lat": lat,
-                    "lon": lon,
-                    "wind_mph": round(w["wind_mph"], 1),
-                    "rain_in_hr": round(w["rain_in_hr"], 2),
-                    "snow_in_hr": round(w["snow_in_hr"], 2),
-                    "intensity": intensity,
-                }
-            )
-        heatmap_48h.append(
-            {
-                "hour_offset": hour_offset,
-                "timestamp": target_time.isoformat(),
-                "points": points,
-            }
+        sample_weather_maps.append(
+            all_weather_lookups[best_idx] if all_weather_lookups else {}
         )
+
+    heatmap_48h = build_heatmap_48h(
+        sample_pts,
+        departure_dt,
+        precomputed_lookups=sample_weather_maps,
+    )
 
     return {
         "origin": {"query": origin, "label": o_label, "lat": o_lat, "lon": o_lon},
